@@ -13,13 +13,13 @@ from typing import Dict, List
 
 # ==================== 全局配置与状态 ====================
 
-JUMP_IP = "10.4.7.175"
+JUMP_IP = "x.x.x.x"  # 跳转机IP
 NODES = {
     f"kan{i}": {"name": f"kan{i}", "ip_0": f"192.168.0.5{i}", "ip_2": f"192.168.2.5{i}"}
     for i in range(1, 7)
 }
 
-ADMIN_SECURITY_KEY = os.getenv("HPC_ADMIN_PASSWORD", "ziguikan")
+ADMIN_SECURITY_KEY = os.getenv("HPC_ADMIN_PASSWORD", "xxxxx")  # 管理员密码
 user_creation_lock = asyncio.Lock()
 RTT_PATTERN = re.compile(r"=\s*[\d\.]+/([\d\.]+)/")
 
