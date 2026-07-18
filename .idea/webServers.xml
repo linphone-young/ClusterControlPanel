@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="WebServers">
+    <option name="servers">
+      <webServer id="86e610bc-f8ab-4eb5-a0a7-990998ca4afc" name="jump">
+        <fileTransfer rootFolder="/home/kanzigui/ClusterControlPanel" accessType="SFTP" host="10.4.7.175" port="22" sshConfigId="4797478a-2732-45df-a533-01d01827ba96" sshConfig="kanzigui@10.4.7.175:22 password">
+          <advancedOptions>
+            <advancedOptions dataProtectionLevel="Private" passiveMode="true" shareSSLContext="true" isUseRsync="true" />
+          </advancedOptions>
+        </fileTransfer>
+      </webServer>
+    </option>
+  </component>
+</project>

@@ -1,0 +1,5 @@
+kan1 {'conda': 'conda 24.9.2||/usr/local/anaconda3/bin/conda',
+ 'conda_envs': '/home/ylf/.conda/envs/gmxMMPBSA||Conda Environments;base||Conda Environments;DL_py39_1||Conda Environments;',
+  'cuda': 'release 12.8, V12.8.93||/usr/local/cuda/bin/nvcc',
+   'gaussian': '[g16] /usr/local/gaussian/g16/g16||/usr/local/gaussian/g16/g16;',
+    'gromacs': '[gmx_mpi] 2023.5||/usr/local/gromacs/gromacs2023.5/bin/gmx_mpi;'}

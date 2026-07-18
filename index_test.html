@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>集群控制与自动化管理面板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 使用公共 CDN 引入 Vis.js 以保证加载成功 -->
+    <script type="text/javascript" src="vis-network.min.js"></script>
+    <style>
+        #canvas-part1, #canvas-part2, #canvas-part3 {
+            width: 100%;
+            height: 400px;
+            background-color: #ffffff;
+        }
+
+        /* 软件版本微型标签样式 */
+        .software-tag {
+            display: inline-block;
+            background: rgba(147, 51, 234, 0.08); /* 优雅紫色背景 */
+            color: #9333ea;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 700;
+            margin: 2px;
+            border: 1px solid rgba(147, 51, 234, 0.15);
+            cursor: help; /* 悬浮时鼠标显示为问号，提示可悬浮 */
+            transition: all 0.2s;
+        }
+
+        .software-tag:hover {
+            background: rgba(147, 51, 234, 0.18);
+            border-color: rgba(147, 51, 234, 0.3);
+        }
+
+        /* Conda 虚拟环境采用灰色中性标签 */
+        .env-tag {
+            background: rgba(75, 85, 99, 0.08);
+            color: #4b5563;
+            border: 1px solid rgba(75, 85, 99, 0.15);
+            max-width: 130px; /* 适当放宽虚拟环境的最大宽度限制，防止过窄频繁换行 */
+            white-space: normal; /* 💡 允许在单词或字符边界自动折行 */
+            word-break: break-all; /* 💡 遇到超长无空格名称时强制在任意字符间折行，防止撑开表格 */
+            overflow: visible; /* 恢复溢出可见 */
+            text-overflow: clip; /* 取消省略号 */
+        }
+
+        .env-tag:hover {
+            background: rgba(75, 85, 99, 0.15);
+            border-color: rgba(75, 85, 99, 0.3);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+<div class="container mx-auto px-6 py-8 max-w-7xl">
+    <!-- Title -->
+    <header class="flex justify-between items-center mb-8 border-b border-slate-200 pb-5">
+        <div>
+            <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight">🚀 集群控制与自动化运维系统</h1>
+            <p class="text-xs text-slate-400 mt-1">实时监控集群节点状态、硬件指标与统一命令分发</p>
+        </div>
+        <button onclick="refreshAll()"
+                class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-lg font-medium text-sm shadow-sm transition-colors flex items-center gap-1.5">
+            🔄 立即刷新数据
+        </button>
+    </header>
+
+    <!-- 拓扑图大看板 -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8">
+        <div class="flex justify-between items-center mb-5">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <span class="w-1.5 h-5 bg-indigo-600 rounded-sm"></span>🌐 集群三层网络拓扑监控
+            </h2>
+            <div class="flex space-x-4 text-xs font-medium text-slate-500">
+                <span class="flex items-center">
+                    <span class="w-2.5 h-2.5 bg-emerald-500 rounded-full mr-1.5"></span> 连通 (绿实线+延迟)</span>
+                <span class="flex items-center">
+                    <span class="w-2.5 h-2.5 bg-rose-500 rounded-full mr-1.5"></span> 阻断 (红虚线)</span>
+            </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 relative">
+
+            <!-- Loading 遮罩 -->
+            <div id="topo-loading"
+                 class="absolute inset-0 bg-white/80 flex items-center justify-center text-slate-500 z-10 font-medium rounded-lg">
+                <span class="animate-spin mr-2">🔄</span> 正在绘制三维网络互通矩阵，请稍候...
+            </div>
+
+            <!-- 子图 1: 跳转机中心拓扑 -->
+            <div class="border border-slate-200 rounded-xl bg-slate-50 p-4">
+                <h3 class="text-xs font-bold text-slate-500 mb-3 text-center tracking-wider uppercase">① 跳转机中心拓扑
+                    (10.4.7.175)</h3>
+                <div id="canvas-part1" class="rounded-lg border border-slate-200 shadow-inner"></div>
+            </div>
+
+            <!-- 子图 2: 节点互 PING -->
+            <div class="border border-slate-200 rounded-xl bg-slate-50 p-4">
+                <h3 class="text-xs font-bold text-slate-500 mb-3 text-center tracking-wider uppercase">② 计算节点互 Ping
+                    无向矩阵 (双向平均延迟)</h3>
+                <div id="canvas-part2" class="rounded-lg border border-slate-200 shadow-inner"></div>
+            </div>
+
+            <!-- 子图 3: 公网出口测试 -->
+            <div class="border border-slate-200 rounded-xl bg-slate-50 p-4 flex flex-col justify-between">
+                <div>
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="text-xs font-bold text-slate-500 tracking-wider uppercase">③ 计算节点出口测试
+                            (qq.com)</h3>
+                        <!-- 一键上网断网按钮组 -->
+                        <div class="flex space-x-1.5">
+                            <button onclick="toggleInternetClusterWide('online')" id="btn-internet-on"
+                                    class="bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-bold px-2 py-1 rounded transition shadow-sm">
+                                🌐 一键上网
+                            </button>
+                            <button onclick="toggleInternetClusterWide('offline')" id="btn-internet-off"
+                                    class="bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-bold px-2 py-1 rounded transition shadow-sm">
+                                🔌 一键断网
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div id="canvas-part3" class="rounded-lg border border-slate-200 shadow-inner mt-1"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CPU 物理算力看板 -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                <span class="mr-2 text-indigo-500">💻</span> 集群 CPU 算力与系统基础状态
+            </h2>
+            <span class="text-xs text-slate-400 font-medium">实时读取物理路数及超线程拓扑</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left table-fixed min-w-[900px]">
+                <thead class="bg-slate-50 text-slate-500 font-bold text-xs uppercase tracking-wider border-b border-slate-100">
+                <tr>
+                    <th class="p-3 w-16">节点</th>
+                    <th class="p-3 w-20">状态</th>
+                    <th class="p-3 w-24 text-center">CPU 温度</th>
+                    <th class="p-3 w-32">内核版本</th>
+                    <th class="p-3 w-24 text-center">总内存</th>
+                    <th class="p-3 w-[25%]">处理器型号</th>
+                    <th class="p-3 w-16 text-center">物理路</th>
+                    <th class="p-1 w-16 text-center">核/路</th>
+                    <th class="p-1 w-16 text-center">线程/核</th>
+                    <th class="p-3 w-16 text-center">总线程</th>
+                </tr>
+                </thead>
+                <tbody id="cpu-table" class="divide-y divide-slate-100">
+                <!-- CPU 动态注入 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- GPU 设备状态监控 -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                <span class="mr-2 text-emerald-500">🔥</span> GPU 计算加速卡运行状态
+            </h2>
+            <span class="text-xs text-slate-400 font-medium">实时同步温度、负载与显存使用</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left table-fixed min-w-[750px]">
+                <thead class="bg-slate-50 text-slate-500 font-bold text-xs uppercase tracking-wider border-b border-slate-100">
+                <tr>
+                    <th class="p-3 w-16">节点</th>
+                    <th class="p-3 w-20">状态</th>
+                    <th class="p-3 w-[30%]">GPU 设备型号</th>
+                    <th class="p-3 w-28">当前温度</th>
+                    <th class="p-3 w-28">核心负载</th>
+                    <th class="p-3 w-40">显存使用 (VRAM)</th>
+                </tr>
+                </thead>
+                <tbody id="gpu-table" class="divide-y divide-slate-100">
+                <!-- GPU 动态注入 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 硬盘多盘分区空间监控 -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mb-8">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                <span class="mr-2 text-sky-500">💾</span> 磁盘多分区与公共共享存储管理
+            </h2>
+            <span class="text-xs text-slate-400 font-medium">监控根分区与 NFS 挂载安全阈值</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left table-fixed min-w-[750px]">
+                <thead class="bg-slate-50 text-slate-500 font-bold text-xs tracking-wider border-b border-slate-100">
+                <tr>
+                    <th class="p-3 w-16">节点</th>
+                    <th class="p-3 w-20">系统状态</th>
+                    <th class="p-2 w-42">系统根分区 (/)</th>
+                    <th class="p-2 w-42">个人数据 (/home)</th>
+                    <th class="p-2 w-42">共享主页 (/public/home)</th>
+                    <th class="p-2 w-42">共享软件 (/public/opt)</th>
+                    <th class="p-2 w-32">NFS 状态</th>
+                </tr>
+                </thead>
+                <tbody id="disk-table" class="divide-y divide-slate-100">
+                <!-- 磁盘 动态注入 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 用户控制面板 (左右布局)  -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+
+        <!-- 左边：各服务器用户列表 -->
+        <div class="md:col-span-2 bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+            <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+                <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <span>📋</span> 计算节点活跃用户检查
+                </h2>
+                <span class="text-xs text-slate-400 font-medium">展示各节点注册与在线用户</span>
+            </div>
+            <div id="user-container" class="space-y-3">
+                <!-- Dynamic Users List -->
+            </div>
+        </div>
+
+        <!-- 右边：创建用户表单 -->
+        <div class="md:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
+            <div>
+                <div class="mb-4 pb-3 border-b border-slate-100">
+                    <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <span>👤</span> 一键创建多节点互信账户
+                    </h2>
+                </div>
+                <div class="space-y-4">
+                    <div>
+                        <label for="target-username"
+                               class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-1.5">
+                            目标用户名 (初始密码同名)
+                        </label>
+                        <input type="text" id="target-username" placeholder="请输入字母或数字"
+                               class="w-full border border-slate-200 bg-slate-50 text-slate-800 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all">
+                    </div>
+                    <div class="text-xs text-slate-500 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-150">
+                        💡 <b>说明：</b>此操作将在 kan1-kan6 上同步新建用户，自动打通集群间 SSH 免密信任链路。
+                        <b>暂未提供自定义功能，默认 bash shell、kan组，如有需要，请在下面命令行窗口手动创建！</b>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-6">
+                <button id="btn-create-user" onclick="createUser(this)"
+                        class="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold py-2.5 rounded-lg shadow-sm transition-colors">
+                    🚀 一键创建并分发信任
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 集群核心软件环境看板 -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mt-8">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                <span class="mr-2 text-purple-500">⚙️</span> 集群核心软件环境状态
+            </h2>
+            <span class="text-xs text-slate-400 font-medium">支持灵活扩展的自动巡检系统</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left table-fixed min-w-[600px]">
+                <thead class="bg-slate-50 text-slate-500 font-bold text-xs tracking-wider border-b border-slate-100"
+                       id="software-head">
+                <!-- 动态软件表头注入点 -->
+                </thead>
+                <tbody id="software-table" class="divide-y divide-slate-100">
+                <!-- 软件运行状态动态注入点 -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 常用命令快捷助手面板  -->
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 mt-8">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                <span class="mr-2 text-indigo-500">💻</span> 集群常用命令快捷助手
+            </h2>
+            <span class="text-xs text-slate-400 font-medium">点击命令即可快速复制到剪贴板</span>
+        </div>
+
+        <!-- 🎯 动态注入容器 -->
+        <div id="command-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <!-- 由 JavaScript 动态渲染 -->
+        </div>
+    </div>
+
+    <!-- 集群命令执行面板 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mt-8">
+     <div class="space-y-3">
+            <!-- 1. 命令输入框：统一 id 为 cmd-input -->
+            <div class="relative">
+                <span class="absolute left-3 top-2.5 text-slate-400 font-mono font-bold">$</span>
+                <input
+                        type="text"
+                        id="cmd-input"
+                        placeholder="输入命令 (例如: uptime, free -m) 或点击上方助手选取..."
+                        class="w-full pl-8 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-700 focus:outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/10 transition-all"
+                        onkeydown="if(event.key==='Enter') triggerBatchExecute()"
+                />
+            </div>
+
+            <!-- 2. 密码认证与动作触发行：合并老旧发送按钮 -->
+            <div class="flex gap-3 items-center">
+                <div class="relative flex-1">
+                    <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400 text-xs select-none">🔑 认证:</span>
+                    <input type="password" id="cmd-admin-password" placeholder="请输入集群安全密码以授权执行"
+                           class="w-full border border-slate-200 bg-slate-50 rounded-lg pl-14 pr-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                           onkeydown="if(event.key==='Enter') triggerBatchExecute()">
+                </div>
+                <button onclick="triggerBatchExecute()"
+                        id="cmdBtn"
+                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-6 py-2 rounded-lg shadow-sm transition-colors whitespace-nowrap flex items-center gap-2">
+                    <span>⚡ 广播执行</span>
+                </button>
+            </div>
+        </div>
+            </div>
+
+            <!-- 结果展示区 -->
+            <div id="cmdResultContainer" class="mt-4 space-y-3 hidden">
+                <!-- 动态渲染的结果卡片会塞到这里 -->
+            </div>
+        </div>
+    </div>
+
+<!-- 自定义右键快捷菜单 -->
+<div id="custom-context-menu"
+     class="hidden absolute bg-white border border-slate-200 rounded-lg shadow-xl z-50 py-1.5 w-40 text-sm">
+    <div class="px-3 py-1 border-b border-slate-100 mb-1">
+        <div id="menu-node-name" class="font-bold text-slate-900 text-xs truncate">节点名</div>
+        <div class="text-[10px] text-slate-400">单机网络控制</div>
+    </div>
+    <button onclick="handleSingleNodeAction('online')"
+            class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 text-emerald-700 flex items-center transition">
+        <span class="mr-2">🌐</span> 允许此节点上网
+    </button>
+    <button onclick="handleSingleNodeAction('offline')"
+            class="w-full text-left px-3 py-1.5 hover:bg-rose-50 text-rose-700 flex items-center transition">
+        <span class="mr-2">🔌</span> 切断此节点外网
+    </button>
+</div>
+
+<script>
+    // 保留原始的全部 JavaScript 逻辑...
+    const apiBase = "";
+    let network1 = null;
+    let network2 = null;
+    let network3 = null;
+    let currentRightClickedNode = null;
+
+    async function fetchAPI(endpoint, options = {}) {
+        try {
+            const res = await fetch(apiBase + endpoint, options);
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.detail || `HTTP 错误: ${res.status}`);
+            }
+            return await res.json();
+        } catch (e) {
+            console.error(`请求接口 ${endpoint} 失败:`, e);
+            return null;
+        }
+    }
+
+    const contextMenu = document.getElementById("custom-context-menu");
+    const menuNodeNameDisplay = document.getElementById("menu-node-name");
+
+    function hideContextMenu() {
+        if (contextMenu) contextMenu.classList.add("hidden");
+        currentRightClickedNode = null;
+    }
+
+    document.addEventListener("click", hideContextMenu);
+    document.addEventListener("scroll", hideContextMenu);
+
+    async function handleSingleNodeAction(action) {
+        if (!currentRightClickedNode) return;
+        const nodeName = currentRightClickedNode;
+        const actionText = action === 'online' ? '开启公网' : '切断公网';
+
+        if (!confirm(`确认对节点 [ ${nodeName} ] 执行【${actionText}】操作吗？\n\n这会修改该机的 Netplan 配置并立即生效。`)) {
+            hideContextMenu();
+            return;
+        }
+
+        hideContextMenu();
+        await callToggleApi(action, [nodeName]);
+    }
+
+    async function toggleInternetClusterWide(action) {
+        const actionText = action === 'online' ? '开启全集群公网' : '切断全集群公网';
+        if (!confirm(`警告：确认对整个集群 (kan1-kan6) 执行【${actionText}】操作吗？`)) return;
+
+        await callToggleApi(action, []);
+    }
+
+    async function callToggleApi(action, targetNodes = []) {
+        const password = prompt(`请输入管理员密码以确认操作：`);
+        if (password === null) return;
+        if (!password.trim()) return alert("密码不能为空！");
+
+        try {
+            const res = await fetch(apiBase + "/api/network/toggle-internet", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    action: action,
+                    target_nodes: targetNodes,
+                    admin_password: password
+                })
+            });
+
+            const data = await res.json();
+
+            if (res.ok) {
+                if (data.status === "success") alert(`✅ 操作成功！${data.message}`);
+                else if (data.status === "partial_success") alert(`⚠️ 部分节点切换失败：\n${data.errors.join("\n")}`);
+            } else {
+                alert(`❌ 操作失败：${data.detail || "权限验证失败"}`);
+            }
+        } catch (e) {
+            console.error(e);
+            alert("❌ 网络请求发生错误！");
+        } finally {
+            refreshNetworkTopology();
+        }
+    }
+
+    function createNodeObj(id, cfg) {
+        let color = {background: "#ffffff", border: "#cbd5e1"};
+        let shape = "box";
+        if (cfg.group === "jump") {
+            color = {background: "#3b82f6", border: "#1d4ed8"};
+        } else if (cfg.group === "wan") {
+            color = {background: "#f59e0b", border: "#d97706"};
+            shape = "database";
+        } else if (cfg.group === "node") {
+            color = {background: "#ecfdf5", border: "#10b981"};
+        }
+
+        return {
+            id: id,
+            label: cfg.label,
+            shape: shape,
+            margin: 10,
+            font: {face: "monospace", color: cfg.group === "jump" ? "#ffffff" : "#1e293b", size: 12},
+            color: color,
+            borderWidth: 2
+        };
+    }
+
+    function createEdgeObj(e, index, isUndirected = false) {
+        const isGreen = e.connected;
+        return {
+            id: `edge_${index}`,
+            from: e.from,
+            to: e.to,
+            label: e.latency,
+            font: {align: "horizontal", size: 9, color: isGreen ? "#047857" : "#be123c", background: "#ffffff"},
+            arrows: {to: {enabled: !isUndirected, scaleFactor: 0.4}},
+            color: {color: isGreen ? "#10b981" : "#ef4444", hover: isGreen ? "#059669" : "#dc2626"},
+            dashes: !isGreen,
+            width: isGreen ? 2 : 1.5,
+            smooth: {type: "curvedCW", roundness: 0.15}
+        };
+    }
+
+    function parseLatencyValue(latencyStr) {
+        if (!latencyStr || typeof latencyStr !== "string") return null;
+        const match = latencyStr.match(/([\d\.]+)/);
+        return match ? parseFloat(match[1]) : null;
+    }
+
+    async function refreshNetworkTopology() {
+        const loading = document.getElementById("topo-loading");
+        if (loading) loading.classList.remove("hidden");
+
+        const data = await fetchAPI("/api/network/topology");
+        if (loading) loading.classList.add("hidden");
+
+        if (!data || !data.nodes_config || !data.edges) return;
+
+        const part1Edges = data.edges.filter(e => e.part === 1);
+        const part3Edges = data.edges.filter(e => e.part === 3);
+
+        const part2RawEdges = data.edges.filter(e => e.part === 2);
+        const mergedPart2Map = new Map();
+
+        part2RawEdges.forEach(e => {
+            const sortedNodes = [e.from, e.to].sort();
+            const key = `${sortedNodes[0]}-${sortedNodes[1]}`;
+
+            if (!mergedPart2Map.has(key)) {
+                mergedPart2Map.set(key, {
+                    from: sortedNodes[0],
+                    to: sortedNodes[1],
+                    latencies: [],
+                    connectedCount: 0,
+                    totalCount: 0
+                });
+            }
+
+            const item = mergedPart2Map.get(key);
+            item.totalCount += 1;
+            if (e.connected) {
+                item.connectedCount += 1;
+                const val = parseLatencyValue(e.latency);
+                if (val !== null) {
+                    item.latencies.push(val);
+                }
+            }
+        });
+
+        const part2Edges = Array.from(mergedPart2Map.values()).map(item => {
+            const isConnected = item.connectedCount > 0;
+            let finalLatency = "Timeout";
+
+            if (isConnected && item.latencies.length > 0) {
+                const sum = item.latencies.reduce((acc, cur) => acc + cur, 0);
+                const avg = (sum / item.latencies.length).toFixed(2);
+                finalLatency = `${avg} ms`;
+            }
+
+            return {
+                from: item.from,
+                to: item.to,
+                connected: isConnected,
+                latency: finalLatency
+            };
+        });
+
+        const getNodesForEdges = (edgesList) => {
+            const nodeIds = new Set();
+            edgesList.forEach(e => {
+                nodeIds.add(e.from);
+                nodeIds.add(e.to);
+            });
+            return Array.from(nodeIds).map(id => {
+                const config = data.nodes_config[id] || {label: id, group: "node"};
+                return createNodeObj(id, config);
+            });
+        };
+
+        const options = {
+            physics: {enabled: true, solver: "repulsion", repulsion: {nodeDistance: 80, springLength: 100}},
+            interaction: {hover: true, selectConnectedEdges: false}
+        };
+
+        const bindContextMenu = (networkInstance) => {
+            networkInstance.on("oncontext", function (params) {
+                params.event.preventDefault();
+                const nodeId = networkInstance.getNodeAt(params.pointer.DOM);
+                if (nodeId && nodeId !== "Jump_Server" && nodeId !== "qq.com") {
+                    currentRightClickedNode = nodeId;
+                    menuNodeNameDisplay.innerText = nodeId;
+                    contextMenu.style.left = params.event.clientX + "px";
+                    contextMenu.style.top = params.event.clientY + "px";
+                    contextMenu.classList.remove("hidden");
+                } else {
+                    hideContextMenu();
+                }
+            });
+        };
+
+        const container1 = document.getElementById("canvas-part1");
+        const nodes1 = new vis.DataSet(getNodesForEdges(part1Edges));
+        const edges1 = new vis.DataSet(part1Edges.map((e, idx) => createEdgeObj(e, `p1_${idx}`, false)));
+        if (network1) network1.destroy();
+        network1 = new vis.Network(container1, {nodes: nodes1, edges: edges1}, options);
+        bindContextMenu(network1);
+
+        const container2 = document.getElementById("canvas-part2");
+        const nodes2 = new vis.DataSet(getNodesForEdges(part2Edges));
+        const edges2 = new vis.DataSet(part2Edges.map((e, idx) => createEdgeObj(e, `p2_${idx}`, true)));
+        if (network2) network2.destroy();
+        const optionsPart2 = {
+            physics: {
+                enabled: true,
+                solver: "repulsion",
+                repulsion: {
+                    nodeDistance: 160,
+                    springLength: 180
+                }
+            },
+            interaction: {hover: true, selectConnectedEdges: false}
+        };
+
+        network2 = new vis.Network(container2, {nodes: nodes2, edges: edges2}, optionsPart2);
+        bindContextMenu(network2);
+
+        const container3 = document.getElementById("canvas-part3");
+        const nodes3 = new vis.DataSet(getNodesForEdges(part3Edges));
+        const edges3 = new vis.DataSet(part3Edges.map((e, idx) => createEdgeObj(e, `p3_${idx}`, false)));
+        if (network3) network3.destroy();
+        network3 = new vis.Network(container3, {nodes: nodes3, edges: edges3}, options);
+        bindContextMenu(network3);
+    }
+
+    async function refreshHardware() {
+        const cpuBody = document.getElementById("cpu-table");
+        const gpuBody = document.getElementById("gpu-table");
+        const diskBody = document.getElementById("disk-table");
+
+        const loadingTr = (cols) => `<tr><td colspan="${cols}" class="p-6 text-center text-slate-400 text-xs"><span class="inline-block animate-spin mr-2">🔄</span> 正在深度巡检服务器硬件指标...</td></tr>`;
+        cpuBody.innerHTML = loadingTr(8);
+        gpuBody.innerHTML = loadingTr(6);
+        diskBody.innerHTML = loadingTr(7);
+
+        const hardware = await fetchAPI("/api/hardware");
+
+        cpuBody.innerHTML = "";
+        gpuBody.innerHTML = "";
+        diskBody.innerHTML = "";
+
+        if (!hardware) {
+            const errTr = (cols) => `<tr><td colspan="${cols}" class="p-4 text-center text-rose-500 text-xs">❌ 获取服务器硬件监控数据失败</td></tr>`;
+            cpuBody.innerHTML = errTr(8);
+            gpuBody.innerHTML = errTr(6);
+            diskBody.innerHTML = errTr(7);
+            return;
+        }
+
+        Object.keys(hardware).forEach(node => {
+            const info = hardware[node];
+            const isOnline = info.status === "ONLINE";
+
+            const cpuTr = document.createElement("tr");
+            cpuTr.className = "hover:bg-slate-50/50 transition align-middle text-sm";
+            if (isOnline && info.cpu) {
+                const tempVal = parseInt(info.cpu.temp || 0);
+                let tempClass = "bg-amber-50 text-amber-700 border-amber-200";
+                if (tempVal >= 80) tempClass = "bg-rose-50 text-rose-700 border-rose-200 animate-pulse font-extrabold";
+                else if (tempVal >= 65) tempClass = "bg-orange-50 text-orange-700 border-orange-200 font-bold";
+
+                const kernelVersion = info.kernel || "Unknown";
+                const totalMemory = info.mem_total || "N/A";
+
+                cpuTr.innerHTML = `
+                    <td class="p-3 font-semibold text-slate-900">${node}</td>
+                    <td class="p-3">
+                        <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-100 text-emerald-800">ONLINE</span>
+                    </td>
+                    <td class="p-3 text-center">
+                        <span class="${tempClass} text-[11px] px-2 py-0.5 rounded border h-6 inline-flex items-center">
+                            🌡️ ${info.cpu.temp || '0'}°C
+                        </span>
+                    </td>
+                    <td class="p-3 font-mono text-xs text-slate-600 truncate max-w-[128px]" title="${kernelVersion}">
+                        🐧 ${kernelVersion}
+                    </td>
+                    <td class="p-3 text-center">
+                        <span class="bg-blue-50 text-blue-700 font-mono font-bold text-xs px-2 py-0.5 rounded border border-blue-100">
+                            📊 ${totalMemory}
+                        </span>
+                    </td>
+                    <td class="p-3 font-medium text-slate-700 break-words text-xs leading-relaxed" title="${info.cpu.model}">${info.cpu.model}</td>
+                    <td class="p-3 text-center font-mono text-slate-600">${info.cpu.sockets}</td>
+                    <td class="p-3 text-center font-mono text-slate-600">${info.cpu.cores_per_socket}</td>
+                    <td class="p-3 text-center font-mono text-slate-600">${info.cpu.threads_per_core}</td>
+                    <td class="p-3 text-center">
+                        <span class="block text-center bg-indigo-50 text-indigo-700 font-mono font-extrabold text-xs px-2.5 py-1 rounded border border-indigo-100">
+                            ${info.cpu.total_threads}
+                        </span>
+                    </td>
+                `;
+            } else {
+                cpuTr.innerHTML = `
+                    <td class="p-3 font-semibold text-slate-900">${node}</td>
+                    <td class="p-3"><span class="px-2 py-0.5 text-xs font-medium rounded-full bg-rose-100 text-rose-800">OFFLINE</span></td>
+                    <td colspan="6" class="p-3 text-center text-slate-400 italic text-xs">服务器离线：无法提取核心配置</td>
+                `;
+            }
+            cpuBody.appendChild(cpuTr);
+
+            const gpuTr = document.createElement("tr");
+            gpuTr.className = "hover:bg-slate-50/50 transition align-middle text-sm border-b border-slate-100";
+
+            if (isOnline) {
+                if (info.gpu && info.gpu.length > 0) {
+                    let namesHtml = `<div class="flex flex-col gap-2 py-1">`;
+                    let tempsHtml = `<div class="flex flex-col gap-2 py-1 items-start">`;
+                    let utilsHtml = `<div class="flex flex-col gap-2 py-1 items-start">`;
+                    let memsHtml = `<div class="flex flex-col gap-2 py-1 items-start">`;
+
+                    info.gpu.forEach(g => {
+                        namesHtml += `<span class="text-xs font-bold text-slate-700 h-6 flex items-center">${g.name}</span>`;
+                        tempsHtml += `<span class="bg-amber-50 text-amber-700 text-[10px] font-bold px-2 py-0.5 rounded border border-amber-200 h-6 flex items-center">🌡️ ${g.temp}°C</span>`;
+                        utilsHtml += `<span class="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-200 h-6 flex items-center">📊 ${g.util}% 负载</span>`;
+                        memsHtml += `<span class="bg-blue-50 text-blue-700 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-blue-200 h-6 flex items-center">💾 ${g.mem_used || '0'} / ${g.mem_total || '0'} MiB</span>`;
+                    });
+
+                    namesHtml += `</div>`;
+                    tempsHtml += `</div>`;
+                    utilsHtml += `</div>`;
+                    memsHtml += `</div>`;
+
+                    gpuTr.innerHTML = `
+                        <td class="p-3 font-semibold text-slate-900 align-top pt-4">${node}</td>
+                        <td class="p-3 align-top pt-4">
+                            <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-100 text-emerald-800">ONLINE</span>
+                        </td>
+                        <td class="p-3">${namesHtml}</td>
+                        <td class="p-3">${tempsHtml}</td>
+                        <td class="p-3">${utilsHtml}</td>
+                        <td class="p-3">${memsHtml}</td>
+                    `;
+                } else {
+                    gpuTr.innerHTML = `
+                        <td class="p-3 font-semibold text-slate-900">${node}</td>
+                        <td class="p-3">
+                            <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-100 text-emerald-800">ONLINE</span>
+                        </td>
+                        <td colspan="4" class="p-3 text-slate-400 text-xs italic">无可用 GPU 加速卡</td>
+                    `;
+                }
+            } else {
+                gpuTr.innerHTML = `
+                    <td class="p-3 font-semibold text-slate-900">${node}</td>
+                    <td class="p-3">
+                        <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-rose-100 text-rose-800">OFFLINE</span>
+                    </td>
+                    <td colspan="4" class="p-3 text-slate-400 italic text-xs">无法获取计算卡列表</td>
+                `;
+            }
+            gpuBody.appendChild(gpuTr);
+
+            const diskTr = document.createElement("tr");
+            diskTr.className = "hover:bg-slate-50/50 transition align-middle text-xs";
+
+            if (isOnline) {
+                const renderDiskBar = (disk) => {
+                    if (!disk || disk.total === "-") {
+                        return `<span class="text-slate-400 italic">未检测到或未挂载</span>`;
+                    }
+
+                    const pct = disk.used_pct_num;
+                    let barColor = "bg-sky-500";
+                    if (pct >= 90) barColor = "bg-rose-500";
+                    else if (pct >= 75) barColor = "bg-amber-500";
+
+                    return `
+                        <div class="space-y-1 pr-4">
+                            <div class="flex justify-between text-[10px] text-slate-500">
+                                <span class="font-semibold text-slate-700">${disk.used}/${disk.total}</span>
+                                <span>剩 ${disk.free_pct}</span>
+                            </div>
+                            <div class="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
+                                <div class="${barColor} h-1.5 rounded-full" style="width: ${pct}%"></div>
+                            </div>
+                        </div>
+                    `;
+                };
+
+                let mountBadgeHtml = "";
+                if (info.mount_status === "正常挂载") {
+                    mountBadgeHtml = `<span class="bg-emerald-50 text-emerald-700 text-[10px] px-2 py-1 rounded font-bold border border-emerald-200">✓ 正常挂载</span>`;
+                } else if (info.mount_status === "存储源服务器") {
+                    mountBadgeHtml = `<span class="bg-indigo-50 text-indigo-700 text-[10px] px-2 py-1 rounded font-bold border border-indigo-200">🏠 存储源</span>`;
+                } else {
+                    mountBadgeHtml = `<span class="bg-rose-100 text-rose-800 text-[10px] px-2 py-1 rounded font-bold border border-rose-300 animate-bounce inline-block">❌ NFS 挂载丢失</span>`;
+                }
+
+                diskTr.innerHTML = `
+                    <td class="p-3 font-semibold text-slate-900">${node}</td>
+                    <td class="p-3">
+                        <span class="px-2 py-0.5 text-[10px] font-medium rounded-full bg-emerald-100 text-emerald-800">ONLINE</span>
+                    </td>
+                    <td class="p-3">${renderDiskBar(info.disks.root)}</td>
+                    <td class="p-3">${renderDiskBar(info.disks.home)}</td>
+                    <td class="p-3">${renderDiskBar(info.disks.public_home)}</td>
+                    <td class="p-3">${renderDiskBar(info.disks.public_opt)}</td>
+                    <td class="p-3">${mountBadgeHtml}</td>
+                `;
+            } else {
+                diskTr.innerHTML = `
+                    <td class="p-3 font-semibold text-slate-900">${node}</td>
+                    <td class="p-3"><span class="px-2 py-0.5 text-xs font-medium rounded-full bg-rose-100 text-rose-800">OFFLINE</span></td>
+                    <td colspan="5" class="p-3 text-center text-slate-400 italic">服务器离线：无法获取分区挂载状态</td>
+                `;
+            }
+            diskBody.appendChild(diskTr);
+        });
+    }
+
+    async function refreshUsers() {
+        const userContainer = document.getElementById("user-container");
+        userContainer.innerHTML = `<div class="py-4 text-center text-slate-400 text-sm"><span class="inline-block animate-spin mr-2">🔄</span> 读取用户组中...</div>`;
+
+        const usersData = await fetchAPI("/api/users");
+        userContainer.innerHTML = "";
+
+        if (!usersData) {
+            userContainer.innerHTML = `<div class="text-rose-500 text-center text-sm py-2">❌ 获取用户列表失败</div>`;
+            return;
+        }
+
+        Object.keys(usersData).forEach(node => {
+            const list = usersData[node];
+            const card = document.createElement("div");
+            card.className = "bg-slate-50 p-3 rounded-lg border border-slate-200";
+
+            const isOnline = Array.isArray(list);
+            let userBadgesHtml = "";
+            if (isOnline) {
+                userBadgesHtml = list.length > 0
+                    ? list.map(u => {
+                        const tagClass = u.is_online
+                            ? "bg-emerald-50 text-emerald-600 border border-emerald-200 font-semibold"
+                            : "bg-white border border-slate-200 text-slate-700";
+                        const dotHtml = u.is_online
+                            ? `<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1"></span>`
+                            : "";
+
+                        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs transition-all shadow-sm ${tagClass}">${dotHtml}${u.name}</span>`;
+                    }).join("")
+                    : `<span class="text-xs text-slate-400 italic">无普通用户</span>`;
+            } else {
+                userBadgesHtml = `<span class="text-rose-400 italic text-[11px]">节点离线/SSH连接阻塞</span>`;
+            }
+
+            card.innerHTML = `
+            <div class="flex justify-between items-center mb-1.5">
+                <span class="font-bold text-xs text-slate-600">${node} 用户列表</span>
+                <span class="bg-indigo-50 text-indigo-700 text-[10px] px-1.5 py-0.5 rounded-md font-bold">${isOnline ? list.length : 0} 个</span>
+            </div>
+            <div class="flex flex-wrap gap-1">
+                ${userBadgesHtml}
+            </div>
+        `;
+            userContainer.appendChild(card);
+        });
+    }
+
+    async function createUser(btnElement) {
+        const input = document.getElementById("target-username");
+        const username = input.value.trim();
+        if (!username || !/^[a-zA-Z0-9]+$/.test(username)) {
+            return alert("用户名不合法！仅支持纯英文字母和数字。");
+        }
+
+        const password = prompt("【安全验证】请输入管理员密码以确认创建用户：");
+        if (password === null) return;
+        if (!password.trim()) return alert("密码不能为空！");
+
+        if (!confirm(`确认在集群中一键部署用户 [ ${username} ] 并打通全向互信？`)) return;
+
+        btnElement.disabled = true;
+        const originalText = btnElement.innerHTML;
+        btnElement.innerHTML = `<span class="inline-block animate-spin mr-2">🔄</span> 处理中...`;
+
+        const res = await fetch(apiBase + "/api/user/create", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                username: username,
+                admin_password: password
+            })
+        });
+
+        const data = await res.json();
+        if (res.ok) {
+            alert(`✅ 任务提交成功！${data.message}`);
+            input.value = "";
+        } else {
+            alert(`❌ 操作失败：${data.detail || "密码错误或请求异常"}`);
+        }
+        btnElement.disabled = false;
+        btnElement.innerHTML = originalText;
+    }
+
+    async function refreshSoftware() {
+        const swBody = document.getElementById("software-table");
+        const swHead = document.getElementById("software-head");
+
+        swBody.innerHTML = `<tr><td class="p-6 text-center text-slate-400"><span class="inline-block animate-spin mr-2">🔄</span> 正在深度巡检各节点软件版本...</td></tr>`;
+
+        const swData = await fetchAPI("/api/software");
+
+        swBody.innerHTML = "";
+        swHead.innerHTML = "";
+
+        if (!swData || Object.keys(swData).length === 0) {
+            swBody.innerHTML = `<tr><td class="p-4 text-center text-rose-500">❌ 获取软件监控数据失败</td></tr>`;
+            return;
+        }
+
+        const nodes = Object.keys(swData);
+        if (nodes.length === 0) return;
+
+        const softwareNames = Object.keys(swData[nodes[0]]);
+
+        let headHtml = `<tr><th class="p-3 w-36 text-slate-700 font-bold">软件 / 工具</th>`;
+        nodes.forEach(node => {
+            headHtml += `<th class="p-3 text-center font-bold text-slate-700">${node}</th>`;
+        });
+        headHtml += `</tr>`;
+        swHead.innerHTML = headHtml;
+
+        softwareNames.forEach(sw => {
+            const tr = document.createElement("tr");
+            tr.className = "hover:bg-slate-50/50 transition align-middle text-sm";
+
+            const iconMap = {
+                'conda': '/static/icons/conda.png',
+                'conda_envs': '/static/icons/conda_env.png',
+                'cuda': '/static/icons/nvidia.png',
+                'nvidia-smi': '/static/icons/nvidia.png',
+                'gaussian': '/static/icons/gaussian.png',
+                'gromacs': '/static/icons/gromacs.png'
+            };
+            const defaultIcon = '/static/icons/default_software.png';
+            const iconSrc = iconMap[sw.toLowerCase()] || defaultIcon;
+
+            const nameMap = {'conda_envs': 'Conda Envs', 'nvidia-smi': 'NVIDIA-SMI'};
+            const swDisplayName = nameMap[sw.toLowerCase()] || sw;
+
+            let rowHtml = `<td class="p-3 font-semibold text-slate-900 uppercase flex items-center gap-2">
+        <img
+            src="${iconSrc}"
+            alt="${swDisplayName}"
+            class="w-5 h-5 object-contain select-none filter drop-shadow-sm"
+            onerror="this.onerror=null; this.src='${defaultIcon}';"
+        />
+        <span>${swDisplayName}</span>
+    </td>`;
+
+            nodes.forEach(node => {
+                const rawValue = swData[node][sw];
+                const isInstalled = rawValue && rawValue !== "MISSING";
+
+                let cellHtml = "";
+                if (isInstalled) {
+                    const items = rawValue.endsWith(';') ? rawValue.slice(0, -1).split(';') : [rawValue];
+
+                    const publicEnvironments = [];
+                    const privateEnvironments = [];
+
+                    items.forEach(item => {
+                        if (!item.trim()) return;
+                        const parts = item.split('||');
+                        const version = parts[0] || 'Unknown';
+                        const path = parts[1] || '未知路径';
+
+                        const isPrivate = path.includes('/public/home/') || path.includes('/home/');
+
+                        if (isPrivate && sw === 'conda_envs') {
+                            privateEnvironments.push({name: version, path: path});
+                        } else {
+                            publicEnvironments.push({name: version, path: path});
+                        }
+                    });
+
+                    publicEnvironments.forEach(env => {
+                        const tagClass = sw === 'conda_envs' ? 'software-tag env-tag' : 'software-tag';
+                        const tooltipText = sw === 'conda_envs'
+                            ? `🏛️ 公共环境: ${env.name}\n安装路径: ${env.path}`
+                            : `绝对路径: ${env.path}`;
+
+                        cellHtml += `<span class="${tagClass}" title="${tooltipText}">✨ ${env.name}</span>`;
+                    });
+
+                    if (privateEnvironments.length > 0) {
+                        const privateDetails = privateEnvironments.map((env, idx) =>
+                            `[${idx + 1}] 环境: ${env.name}\n    位置: ${env.path}`
+                        ).join('\n\n');
+
+                        const tooltipText = `👤 该节点包含以下私人虚拟环境：\n\n${privateDetails}`;
+
+                        cellHtml += `
+                            <span
+                                class="inline-block bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 border border-dashed border-slate-300 hover:border-indigo-300 font-bold text-[11px] px-2.5 py-0.5 rounded cursor-help transition-all m-0.5 select-none"
+                                title="${tooltipText}"
+                            >
+                                👤 ${privateEnvironments.length} 个私人环境
+                            </span>
+                        `;
+                    }
+                } else {
+                    cellHtml = `<span class="bg-slate-50 text-slate-400 text-[11px] font-medium px-2 py-1 rounded border border-slate-200 inline-block max-w-[100px] mx-auto">❌ 未安装</span>`;
+                }
+                rowHtml += `<td class="p-3 text-center">${cellHtml}</td>`;
+            });
+
+            tr.innerHTML = rowHtml;
+            swBody.appendChild(tr);
+        });
+    }
+
+    async function refreshCommands() {
+        const container = document.getElementById("command-container");
+        container.innerHTML = `<div class="col-span-full py-4 text-center text-slate-400 text-sm">🔄 正在加载命令指南...</div>`;
+
+        const commandsData = await fetchAPI("/api/commands");
+        container.innerHTML = "";
+
+        if (!commandsData) {
+            container.innerHTML = `<div class="col-span-full text-rose-500 text-center text-sm py-2">❌ 获取命令列表失败</div>`;
+            return;
+        }
+
+        Object.keys(commandsData).forEach(category => {
+            const cmdList = commandsData[category];
+
+            const card = document.createElement("div");
+            card.className = "bg-slate-50 p-4 rounded-lg border border-slate-200";
+
+            let itemsHtml = `<h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5 flex items-center gap-1">${category}</h3>`;
+            itemsHtml += `<div class="space-y-2">`;
+cmdList.forEach(item => {
+    // 将双引号进行转义，防止破坏 HTML 属性
+    const escapedCmd = item.cmd.replace(/"/g, '&quot;');
+
+    itemsHtml += `
+    <div onclick="document.getElementById('cmd-input').value='${escapedCmd}'; document.getElementById('cmd-input').focus();"
+         class="command-item group flex justify-between items-center bg-white p-2 rounded border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/20 cursor-pointer transition-all">
+        <div class="overflow-hidden mr-2">
+            <p class="text-[10px] text-slate-400 font-medium">${item.label}</p>
+            <code class="text-xs font-mono font-bold text-slate-700 block truncate">${item.cmd}</code>
+        </div>
+        <button onclick="event.stopPropagation(); copyToClipboard('${escapedCmd}', this)" class="copy-btn text-slate-400 hover:text-indigo-600 p-1 rounded hover:bg-slate-100 transition-all" title="复制命令">📋</button>
+    </div>
+`;
+});
+
+            itemsHtml += `</div>`;
+            card.innerHTML = itemsHtml;
+            container.appendChild(card);
+        });
+    }
+
+    function copyToClipboard(text, buttonElement) {
+        navigator.clipboard.writeText(text).then(() => {
+            const originalIcon = "📋";
+            buttonElement.innerText = "✅";
+            buttonElement.classList.add("text-emerald-600", "bg-emerald-50");
+
+            setTimeout(() => {
+                buttonElement.innerText = originalIcon;
+                buttonElement.classList.remove("text-emerald-600", "bg-emerald-50");
+            }, 1500);
+        }).catch(err => {
+            console.error('复制失败: ', err);
+        });
+    }
+
+// ====== JavaScript 核心逻辑修改部分开始 ======
+    async function triggerBatchExecute() {
+        const inputEl = document.getElementById('cmd-input');
+        const passwordEl = document.getElementById('cmd-admin-password');
+        const btnEl = document.getElementById('cmdBtn');
+        const containerEl = document.getElementById('cmdResultContainer');
+
+        const command = inputEl.value.trim();
+        const adminPassword = passwordEl.value.trim();
+
+        // 🛡️ 前端基础守卫校验
+        if (!command) {
+            alert('❌ 请输入或选择要执行的有效指令');
+            return;
+        }
+        if (!adminPassword) {
+            alert('🔒 此操作涉及全节点并发执行，请输入安全密码进行认证');
+            passwordEl.focus();
+            return;
+        }
+
+        // 🔄 锁定按钮进入 Loading 状态
+        btnEl.disabled = true;
+        const originalBtnHtml = btnEl.innerHTML;
+        btnEl.innerHTML = `
+        <svg class="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+        <span>分发中...</span>
+    `;
+        containerEl.innerHTML = '';
+        containerEl.classList.remove('hidden');
+
+        try {
+            const response = await fetch('/api/cluster/execute', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    command: command,
+                    admin_password: adminPassword  // 🔒 同步传送管理员凭证给后端进行 HMAC 验证
+                })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                // 如果后端抛出错误（如 412 密码错误或 400 拦截危险命令），抛出后端自定义的 detail 描述
+                throw new Error(data.detail || '请求失败');
+            }
+
+            // 执行成功后清空密码框，保护凭证安全，保留命令供审阅
+            passwordEl.value = "";
+
+            // 渲染分布式返回结果
+            Object.entries(data).forEach(([hostname, res]) => {
+                const card = document.createElement('div');
+                card.className = "border rounded-lg overflow-hidden border-slate-150 shadow-sm mt-3";
+
+                const headerBg = res.success ? 'bg-slate-50' : 'bg-rose-50/50';
+                const badgeClass = res.success
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200';
+                const badgeText = res.success ? 'SUCCESS' : 'FAILED';
+
+                card.innerHTML = `
+                <div class="flex items-center justify-between px-4 py-2.5 ${headerBg} border-b border-slate-100">
+                    <span class="font-bold text-xs text-slate-700 font-mono">${hostname}</span>
+                    <span class="text-[10px] px-2 py-0.5 rounded border font-mono font-extrabold ${badgeClass}">${badgeText}</span>
+                </div>
+                <div class="bg-slate-900 p-4 font-mono text-xs text-slate-300 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-60">
+                    ${escapeHtml(res.output)}
+                </div>
+            `;
+                containerEl.appendChild(card);
+            });
+
+        } catch (error) {
+            containerEl.innerHTML = `
+            <div class="p-4 bg-rose-50 border border-rose-100 text-rose-700 text-xs rounded-lg font-mono flex items-center gap-2">
+                <span>❌ 执行中断：</span>
+                <strong>${error.message}</strong>
+            </div>
+        `;
+        } finally {
+            // 🔓 解锁按钮恢复状态
+            btnEl.disabled = false;
+            btnEl.innerHTML = originalBtnHtml;
+        }
+    }
+// ====== JavaScript 核心逻辑修改部分结束 ======
+    function escapeHtml(string) {
+        return String(string).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    async function refreshAll() {
+        await Promise.allSettled([
+            refreshNetworkTopology(),
+            refreshHardware(),
+            refreshUsers(),
+            refreshSoftware(),
+            refreshCommands()
+        ]);
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+        refreshAll();
+        setInterval(refreshNetworkTopology, 120000);
+    });
+</script>
+</body>
+</html>
